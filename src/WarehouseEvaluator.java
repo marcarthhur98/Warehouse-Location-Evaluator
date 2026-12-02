@@ -5,6 +5,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
 public class WarehouseEvaluator {
 
     public long calculateScore(WarehouseCandidate candidate, Customer[] customers){
@@ -21,6 +26,27 @@ public class WarehouseEvaluator {
         long[] scores = new long[candidates.length];
         for(int i = 0; i < candidates.length; i++){
             scores[i] = calculateScore(candidates[i], customers);
+        }
+        return scores;
+    }
+
+    public long[] evaluateParallel(WarehouseCandidate[] candidates, Customer[] customers, int workerCount)
+            throws InterruptedException,
+            java.util.concurrent.ExecutionException{
+        long[] scores = new long[candidates.length];
+
+        try(ExecutorService pool = Executors.newFixedThreadPool(
+                Math.min(workerCount, candidates.length))) {
+            ArrayList<Future<Long>> results = new ArrayList<>();
+            for(WarehouseCandidate candidate: candidates){
+                Future<Long> result = pool.submit(
+                        new ScoreTask(this, candidate, customers));
+                results.add(result);
+            }
+
+            for(int i = 0; i < results.size(); i++){
+                scores[i] = results.get(i).get();
+            }
         }
         return scores;
     }
@@ -170,7 +196,7 @@ public class WarehouseEvaluator {
                 System.out.println("ERROR: Invalid arguments.");
                 System.exit(1);
             }
-            if(!args[3].matches("[+-]?[0-9]")) {
+            if(!args[3].matches("[+-]?[0-9]+")) {
                 System.out.println("ERROR: Invalid arguments.");
                 System.exit(1);
             }
@@ -222,10 +248,23 @@ public class WarehouseEvaluator {
             long[] scores = evaluator.evaluateSequential(candidates, customers);
             int best = evaluator.findBestCandidate(candidates,scores);
             printReport(args[1], candidates, scores, best);
+        } else if(args[2].equals("parallel")){
+            try{
+                int workerCount = Integer.parseInt(args[3]);
+                long[] scores = evaluator.evaluateParallel(candidates,customers, workerCount);
+                int best = evaluator.findBestCandidate(candidates,scores);
+                printReport(args[1], candidates, scores, best);
+            } catch(InterruptedException e){
+                Thread.currentThread().interrupt();
+                System.out.println("ERROR: Evaluation failed.");
+                System.exit(1);
+            } catch (java.util.concurrent.ExecutionException e) {
+                System.out.println("ERROR: Evaluation failed.");
+                System.exit(1);
+            }
+
         }
-
     }
-
 }
 
 class InputData {
@@ -287,6 +326,24 @@ class WarehouseCandidate{
     public int getY(){
         return y;
     }
+}
+
+class ScoreTask implements Callable<Long> {
+    private final WarehouseEvaluator evaluator;
+    private final WarehouseCandidate candidate;
+    private final Customer[] customers;
+
+    public ScoreTask(WarehouseEvaluator evaluator, WarehouseCandidate candidate, Customer[] customers){
+        this.evaluator = evaluator;
+        this.candidate = candidate;
+        this.customers = customers;
+    }
+
+    @Override
+    public Long call() {
+        return evaluator.calculateScore(candidate,customers);
+    }
+
 }
 
 
